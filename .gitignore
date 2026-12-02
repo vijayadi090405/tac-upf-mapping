@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Database dumps / live operational data
+*.sql.gz
+*.dump
+*.bak
+*.csv
+*.xlsx
+*.xls
+*.sqlite
+*.db
+
+# Runtime uploads and generated files
+mapping-app/uploads/
+excel-merger/static/uploads/
+excel-merger/static/merged_output.xlsx
+*.log
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

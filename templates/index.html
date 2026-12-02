@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>SAP-UPF Faulty Mapping</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    html, body, #map {
+      height: 100%;
+      margin: 0;
+      font-family: 'Segoe UI', sans-serif;
+    }
+
+    #map {
+      z-index: 0;
+    }
+
+
+
+    .search-input {
+      width: 200px;
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: none;
+      outline: none;
+      font-size: 14px;
+    }
+
+    #masterContainer {
+      position: absolute;
+      top: 2px;
+      left: 1px;
+      width: 260px;
+      max-height: calc(100% - 25px);
+      overflow-y: auto;
+      background: transparent;
+      border-radius: 00px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+      padding: 10px;
+      z-index: 1000;
+      font-size: 14px;
+      backdrop-filter: blur(3px);
+    }
+
+    #filters {
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .filter-dropdown {
+      display: flex;
+      flex-direction: column;
+    }
+
+.filter-options label {
+  display: block;
+  margin-bottom: 3px;
+}
+
+
+    .filter-options {
+      backdrop-filter: blur(6px);
+      max-height: 120px;
+      overflow-y: auto;
+      background: transparent;
+      border-radius: 4px;
+      padding: 4px;
+      border: 1px solid #ddd;
+      box-shadow: inset 0 1px 3px rgba(0,0,0,0.1);
+    }
+
+    .filter-dropdown input[type="text"] {
+      margin-bottom: 5px;
+      padding: 4px;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+    }
+
+.filter-dropdown button {
+  margin-top: 4px;
+  padding: 4px 6px;
+  font-size: 13px;
+  border: none;
+  background: #b4d2e7;
+  color: white;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.2s ease, transform 0.1s ease;
+}
+
+.filter-dropdown button:hover {
+  background: #DAF7A6;
+  color: black;
+}
+
+.filter-dropdown button.clicked {
+  background: #b4d2e7 !important;
+  transform: scale(0.96);
+}
+
+
+    #controls {
+      margin-top: 15px;
+    }
+
+    #faultyContainer {
+      display: none;
+      margin-top: 0px;
+    }
+
+    #shownCounts, #sapShown, #sapIgnored {
+      margin-top:0px;
+      margin-bottom:5px;
+    }
+
+    #loadingOverlay {
+      position: fixed;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(255,255,255,0.9);
+      z-index: 2000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      font-weight: bold;
+      color: #333;
+    }
+
+    .spinner {
+      border: 4px solid rgba(0, 0, 0, 0.1);
+      border-left-color: #333;
+      border-radius: 50%;
+      width: 30px;
+      height: 30px;
+      animation: spin 1s linear infinite;
+      margin-right: 10px;
+    }
+
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+
+<!-- Combined Master Container -->
+<div id="masterContainer">
+  <div id="shownCounts" style="margin-bottom: 2px;"></div>
+  <div id="sapShown" style="color: 	#000000; margin-bottom: 2px;"></div>
+  <div id="sapIgnored" style="color: 	#000000; margin-bottom: 2px;"></div>
+
+  <div id="filters"></div>
+  <div id="controls">
+
+      <label><input type="checkbox" id="showUPF" checked> Show UPFs</label><br>
+      <label><input type="checkbox" id="showSAP"> Show SAPs</label><br>
+      <label><input type="checkbox" id="showSAPBoundaries"> Show SAP Boundaries</label><br>
+      <label><input type="checkbox" id="showUPFBoundaries"> Show UPF Boundaries</label><br>
+      <label><input type="checkbox" id="showStateBoundaries"> Show State Boundaries</label><br>
+      <label><input type="checkbox" id="showFaulty"> Show Faulty</label>
+    </div>
+    <div id="faultyContainer">
+      <strong>Filter Faulty Reasons:</strong><br>
+      <label><input type="checkbox" id="reason_outside"> UPF outside state boundary</label><br>
+      <label><input type="checkbox" id="reason_better"> Better UPF available in same state</label><br>
+      <div id="sliderSection" style="margin-top: 10px; display: none;">
+        <label for="distanceSlider">Distance Threshold</label><br>
+        <input type="range" id="distanceSlider" min="0" max="10" step="0.1" value="0" style="width: 100%;">
+        <input type="number" id="distanceValue" value="0" style="width: 50px;"> km<br>
+      </div>
+      <button id="downloadButton">Download Faulty Data</button>
+    </div>
+    <div id="shownCounts"></div>
+    <div id="sapShown" style="color: 	#000000;"></div>
+    <div id="sapIgnored" style="color: 	#000000;"></div>
+  </div>
+
+  <div id="loadingOverlay">
+    <div class="spinner"></div>Loading...
+  </div>
+
+
+
+
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const loading = document.getElementById('loadingOverlay');
+    const showLoading = () => loading.style.display = 'flex';
+    const hideLoading = () => loading.style.display = 'none';
+
+    const indiaBounds = [[6.5, 68], [37.5, 97.5]]; // South-West & North-East corners of India
+    const map = L.map('map', {
+      maxBounds: indiaBounds,
+      maxBoundsViscosity: 1.0,
+      minZoom: 5
+    }).setView([22.9734, 78.6569], 5);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+
+    const upfLayer = L.layerGroup().addTo(map);
+    const sapLayer = L.layerGroup().addTo(map);
+    const faultyLayer = L.layerGroup().addTo(map);
+    const upfBoundaryLayer = L.layerGroup().addTo(map);
+    const sapBoundaryLayer = L.layerGroup().addTo(map);
+    const stateBoundaryLayer = L.layerGroup().addTo(map);
+
+    let sapData = [], upfData = [], faultyData = [], stateGeo = [], filters = {};
+    let diffMin = 0, diffMax = 0;
+let upfPolygons = {};
+let lastHighlightedPolygon = null;
+
+    showLoading();
+    Promise.all([
+      fetch('/data').then(r => r.json()),
+      fetch('/state-data').then(r => r.json()),
+      fetch('/get_faulty_saps').then(r => r.json()),
+      fetch('/faulty_diff_range').then(r => r.json())
+    ]).then(([data, state, faulty, diffRange]) => {
+      sapData = data.sap;
+      upfData = data.upf;
+      stateGeo = state.features;
+      faultyData = faulty;
+      diffMin = diffRange.min;
+      diffMax = diffRange.max;
+
+      const slider = document.getElementById('distanceSlider');
+      const valueBox = document.getElementById('distanceValue');
+      slider.min = diffMin;
+      slider.max = diffMax;
+      slider.value = diffMin;
+      valueBox.value = diffMin;
+
+      buildFilters();
+      plotMarkers();
+      hideLoading();
+    });
+
+    function wrapLoading(fn) {
+      return () => {
+        showLoading();
+        setTimeout(() => {
+          fn();
+          hideLoading();
+        }, 10);
+      };
+    }
+
+    document.getElementById('showUPF').onchange = wrapLoading(plotMarkers);
+    document.getElementById('showSAP').onchange = wrapLoading(plotMarkers);
+    document.getElementById('showFaulty').onchange = function () {
+      const checked = this.checked;
+      wrapLoading(() => {
+        document.getElementById('faultyContainer').style.display = checked ? 'block' : 'none';
+        plotMarkers();
+      })();
+    };
+
+    document.getElementById('reason_outside').onchange = () => {
+      wrapLoading(plotMarkers)();
+    };
+
+    document.getElementById('reason_better').onchange = function () {
+      const checked = this.checked;
+      wrapLoading(() => {
+        document.getElementById('sliderSection').style.display = checked ? 'block' : 'none';
+        plotMarkers();
+      })();
+    };
+
+    document.getElementById('showUPFBoundaries').onchange = wrapLoading(drawBoundaries);
+    document.getElementById('showSAPBoundaries').onchange = wrapLoading(drawBoundaries);
+    document.getElementById('showStateBoundaries').onchange = wrapLoading(drawBoundaries);
+
+    document.getElementById('distanceSlider').oninput = function () {
+      document.getElementById('distanceValue').value = this.value;
+      plotMarkers();
+    };
+    document.getElementById('distanceValue').oninput = function () {
+      document.getElementById('distanceSlider').value = this.value;
+      plotMarkers();
+    };
+
+function buildFilters() {
+  const container = document.getElementById('filters');
+  container.innerHTML = ''; // clear previous
+  const attrs = ['sap_id', 'circle', 'upf_name', 'tac_5g', 'fac_id'];
+  filters = {};
+
+  attrs.forEach(attr => {
+    filters[attr] = [];
+    const dropdown = document.createElement('div');
+    dropdown.className = 'filter-dropdown';
+
+    if (attr === 'sap_id') {
+      const searchInput = document.createElement('input');
+      searchInput.placeholder = `Search ${attr}`;
+      dropdown.appendChild(searchInput);
+
+      const showBtn = document.createElement('button');
+      showBtn.innerText = 'Show';
+      showBtn.onclick = () => {
+        const query = searchInput.value.trim();
+        if (!query) return;
+
+        const match = sapData.find(s => s.sap_id === query);
+        if (match) {
+          map.setView([match.latitude, match.longitude], 9, { animate: true });
+
+          const fill = getColorForTAC(match.tac_5g || '');
+          const marker = L.circleMarker([match.latitude, match.longitude], {
+            radius: 6, fillColor: fill, color: '#000', weight: 1.5, fillOpacity: 1
+          }).bindPopup(Object.entries(match).map(([key, val]) => `<b>${key}:</b> ${val}`).join('<br>')).addTo(map);
+          marker.openPopup();
+          setTimeout(() => map.removeLayer(marker), 15000);
+        } else {
+          alert('SAP ID not found');
+        }
+      };
+      dropdown.appendChild(showBtn);
+    } else {
+      const searchInput = document.createElement('input');
+      searchInput.placeholder = `Search ${attr}`;
+      dropdown.appendChild(searchInput);
+
+      const options = document.createElement('div');
+      options.className = 'filter-options';
+      dropdown.appendChild(options);
+
+      const selectAllLabel = document.createElement('label');
+      const selectAllCheckbox = document.createElement('input');
+      selectAllCheckbox.type = 'checkbox';
+      selectAllCheckbox.checked = false;
+      selectAllLabel.appendChild(selectAllCheckbox);
+      selectAllLabel.appendChild(document.createTextNode('Select All'));
+      options.appendChild(selectAllLabel);
+
+const refreshOptions = () => {
+  options.innerHTML = '';
+  options.appendChild(selectAllLabel);
+
+  const filteredRows = sapData.concat(upfData).filter(passesFilter);
+  const values = Array.from(new Set(filteredRows.map(row => row[attr] || row[attr] || null).filter(Boolean)));
+  
+  // Sort values in ascending order (case-insensitive)
+  values.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+
+  values.forEach(val => {
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = val;
+    checkbox.checked = filters[attr].includes(val);
+    checkbox.onchange = wrapLoading(() => {
+      filters[attr] = [...options.querySelectorAll('input[type="checkbox"]:checked')]
+        .filter(cb => cb.value !== '')
+        .map(cb => cb.value);
+      selectAllCheckbox.checked = options.querySelectorAll('input[type="checkbox"]:checked').length === values.length;
+      updateFilterOptions(attr);
+      plotMarkers();
+      drawBoundaries();
+    });
+    label.appendChild(checkbox);
+    label.appendChild(document.createTextNode(val));
+    options.appendChild(label);
+  });
+};
+
+      refreshOptions();
+
+      selectAllCheckbox.onchange = wrapLoading(() => {
+        const isChecked = selectAllCheckbox.checked;
+        filters[attr] = isChecked
+          ? Array.from(new Set([...sapData.map(s => s[attr]), ...upfData.map(u => u[attr])].filter(Boolean)))
+          : [];
+        updateFilterOptions(attr);
+        buildFilters(); // refresh UI
+        plotMarkers();
+        drawBoundaries();
+      });
+
+      searchInput.oninput = () => {
+        const query = searchInput.value.toLowerCase();
+        options.querySelectorAll('label').forEach(l => {
+          l.style.display = l.textContent.toLowerCase().includes(query) ? 'block' : 'none';
+        });
+      };
+
+      searchInput.onclick = () => options.classList.toggle('open');
+    }
+
+    container.appendChild(dropdown);
+  });
+}
+
+function updateFilterOptions(changedAttr) {
+  const attrs = ['circle', 'upf_name', 'tac_5g', 'fac_id'];
+
+  attrs.forEach(attr => {
+    if (attr === changedAttr) return; // skip the one that changed
+
+    const container = document.getElementById('filters');
+    const dropdowns = container.querySelectorAll('.filter-dropdown');
+    const currentDropdown = [...dropdowns].find(d => d.querySelector('input[placeholder*="' + attr + '"]'));
+    if (!currentDropdown) return;
+
+    const options = currentDropdown.querySelector('.filter-options');
+    const allCheckboxes = options.querySelectorAll('input[type="checkbox"]');
+    const selectAll = allCheckboxes[0]; // first one is "Select All"
+    const otherCheckboxes = Array.from(allCheckboxes).slice(1); // skip first
+
+    const relevantRows = sapData.concat(upfData).filter(passesFilter);
+    const allowedVals = new Set(relevantRows.map(r => r[attr]).filter(Boolean));
+
+    otherCheckboxes.forEach(cb => {
+      const label = cb.parentElement;
+      const shouldShow = allowedVals.has(cb.value);
+      label.style.display = shouldShow ? 'block' : 'none';
+    });
+  });
+}
+
+
+
+
+    function passesFilter(row) {
+      return Object.entries(filters).every(([attr, vals]) => {
+        if (vals.length === 0) return true;
+
+        let value;
+        if (attr === 'upf_name') {
+          value = row.upf_name || row.current_upf;
+        } else if (attr === 'circle') {
+          value = row.circle;
+        } else if (attr === 'tac_5g') {
+          value = row.tac_5g;
+        } else if (attr === 'sap_id') {
+          value = row.sap_id;
+        } else if (attr === 'fac_id') {
+          value = row.fac_id || null;
+        }
+
+        return vals.includes(value);
+      });
+    }
+
+    // Utility function to group by keys
+    function groupBy(array, keys) {
+      return array.reduce((result, item) => {
+        const groupKey = keys.map(k => item[k]).join('__');
+        if (!result[groupKey]) result[groupKey] = [];
+        result[groupKey].push(item);
+        return result;
+      }, {});
+    }
+
+    // Computes the Convex Hull using the Graham Scan algorithm
+    function convexHull(points) {
+      // Sort points by x, then y
+      points.sort((a, b) => a[0] === b[0] ? a[1] - b[1] : a[0] - b[0]);
+
+      const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+
+      const lower = [];
+      for (const p of points) {
+        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+          lower.pop();
+        }
+        lower.push(p);
+      }
+
+      const upper = [];
+      for (let i = points.length - 1; i >= 0; i--) {
+        const p = points[i];
+        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+          upper.pop();
+        }
+        upper.push(p);
+      }
+
+      upper.pop();
+      lower.pop();
+      return lower.concat(upper);
+    }
+
+    function getColorForTAC(tac) {
+      const colors = ['#e6194b', '#3cb44b', '#ffe119', '#4363d8', '#f58231', '#911eb4', '#46f0f0', '#fabebe', '#008080'];
+      let hash = 0;
+      for (let i = 0; i < tac.length; i++) {
+        hash = tac.charCodeAt(i) + ((hash << 5) - hash);
+      }
+      return colors[Math.abs(hash) % colors.length];
+    }
+
+    function plotMarkers() {
+      upfLayer.clearLayers();
+      sapLayer.clearLayers();
+      faultyLayer.clearLayers();
+
+      if (document.getElementById('showUPF').checked) {
+        upfData.filter(passesFilter).forEach(upf => {
+const marker = L.marker([upf.latitude, upf.longitude], {
+  icon: L.divIcon({ html: '🗼', className: '', iconSize: [20, 20] })
+}).bindPopup(Object.entries(upf).map(([key, val]) => `<b>${key}:</b> ${val}`).join('<br>'));
+
+marker.on('click', () => {
+  const upfName = upf.upf_name;
+  if (upfPolygons[upfName]) {
+    if (lastHighlightedPolygon) {
+      lastHighlightedPolygon.setStyle({ weight: 1, color: '#333' });
+    }
+    upfPolygons[upfName].setStyle({ weight: 3, color: '#000' });
+    upfPolygons[upfName].bringToFront();
+    lastHighlightedPolygon = upfPolygons[upfName];
+  }
+});
+
+marker.addTo(upfLayer);
+
+        });
+      }
+
+      if (document.getElementById('showSAP').checked) {
+        sapData.filter(passesFilter).forEach(sap => {
+          const fill = getColorForTAC(sap.tac_5g || '');
+          L.circleMarker([sap.latitude, sap.longitude], {
+            radius: 3, fillColor: fill, color: '#000', weight: 0.5, fillOpacity: 0.8
+          }).bindPopup(Object.entries(sap).map(([key, val]) => `<b>${key}:</b> ${val}`).join('<br>')).addTo(sapLayer);
+        });
+      }
+
+      if (document.getElementById('showFaulty').checked) {
+        const showOutside = document.getElementById('reason_outside').checked;
+        const showBetter = document.getElementById('reason_better').checked;
+        const threshold = parseFloat(document.getElementById('distanceSlider').value);
+        let ignored = 0;
+        let shown = 0;
+
+        faultyData.forEach(fault => {
+          const isOutside = fault.reason === "UPF outside state boundary";
+          const isBetter = fault.reason === "Better UPF available in same state";
+          const show = (isOutside && showOutside) || (isBetter && showBetter && fault.difference_distance >= threshold);
+
+          if (!show || !passesFilter(fault)) {
+            ignored++;
+            return;
+          }
+          shown++;
+            L.circleMarker([fault.sap_lat, fault.sap_lng], {
+              radius: 4, fillColor: '#ff0000', color: '#000', weight: 0.5, fillOpacity: 0.8
+            }).bindPopup([
+              `<b>sap_id:</b> ${fault.sap_id}`,
+              `<b>circle:</b> ${fault.circle}`,
+              `<b>tac_5g:</b> ${fault.tac_5g}`,
+              `<b>sap_lat:</b> ${fault.sap_lat}`,
+              `<b>sap_lng:</b> ${fault.sap_lng}`,
+              `<b>current_upf:</b> ${fault.current_upf}`,
+              `<b>suggested_upf:</b> ${fault.suggested_upf}`,
+              `<b>reason:</b> ${fault.reason}`,
+              `<b>current_upf_distance:</b> ${fault.current_upf_distance}`,
+              `<b>suggested_upf_distance:</b> ${fault.suggested_upf_distance}`,
+              `<b>difference_distance:</b> ${fault.difference_distance}`
+            ].join('<br>')).addTo(faultyLayer);
+        });
+
+        document.getElementById('sapIgnored').innerText = `${ignored} SAP(s) are ignored`;
+        document.getElementById('sapShown').innerText = `${shown} SAP(s) pointed out`;
+      }
+const shownCountsDiv = document.getElementById('shownCounts');
+let upfCount = 0, sapCount = 0;
+
+if (document.getElementById('showUPF').checked) {
+  upfCount = upfData.filter(passesFilter).length;
+}
+
+if (document.getElementById('showSAP').checked) {
+  sapCount = sapData.filter(passesFilter).length;
+}
+
+let countText = '';
+if (document.getElementById('showUPF').checked) {
+  countText += `${upfCount} UPF(s) shown`;
+}
+if (document.getElementById('showSAP').checked) {
+  countText += (countText ? ' | ' : '') + `${sapCount} SAP(s) shown`;
+}
+
+shownCountsDiv.innerHTML = countText.replace(' | ', '<br>');
+
+    }
+
+    // Function to download faulty data as an Excel file
+    document.getElementById('downloadButton').onclick = function() {
+      const filteredFaults = faultyData.filter(fault => {
+        const isOutside = fault.reason === "UPF outside state boundary";
+        const isBetter = fault.reason === "Better UPF available in same state";
+        const threshold = parseFloat(document.getElementById('distanceSlider').value);
+        const showOutside = document.getElementById('reason_outside').checked;
+        const showBetter = document.getElementById('reason_better').checked;
+
+        return (isOutside && showOutside) || (isBetter && showBetter && fault.difference_distance >= threshold);
+      }).filter(passesFilter);
+
+      const rows = filteredFaults.map(fault => [
+        fault.sap_id,
+        fault.circle,
+        fault.tac_5g,
+        fault.sap_lat,
+        fault.sap_lng,
+        fault.current_upf,
+        fault.suggested_upf,
+        fault.reason,
+        fault.current_upf_distance,
+        fault.suggested_upf_distance,
+        fault.difference_distance
+      ]);
+
+      const csvContent = "data:text/csv;charset=utf-8," 
+        + "sap_id,circle,tac_5g,sap_lat,sap_lng,current_upf,suggested_upf,reason,current_upf_distance,suggested_upf_distance,difference_distance\n"
+        + rows.map(e => e.join(",")).join("\n");
+
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement("a");
+      link.setAttribute("href", encodedUri);
+      link.setAttribute("download", "faulty_data.csv");
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    };
+
+    function drawBoundaries() {
+      upfBoundaryLayer.clearLayers();
+      sapBoundaryLayer.clearLayers();
+      stateBoundaryLayer.clearLayers();
+
+if (document.getElementById('showUPFBoundaries').checked) {
+  const grouped = groupBy(sapData.filter(passesFilter), ['upf_name']);
+  let maxCount = 0;
+  const counts = {};
+
+  // Count SAPs per UPF
+  for (const [key, points] of Object.entries(grouped)) {
+    counts[key] = points.length;
+    if (points.length > maxCount) maxCount = points.length;
+  }
+
+  const getHeatColor = (count) => {
+    const ratio = count / maxCount;
+    const r = Math.floor(255 * ratio);
+    const g = Math.floor(255 * (1 - ratio));
+    return `rgb(${r},${g},0)`; // Red to green gradient
+  };
+
+  Object.entries(grouped).forEach(([key, points]) => {
+    const coords = points.map(p => [p.latitude, p.longitude]);
+    if (coords.length >= 3) {
+      const hull = convexHull(coords);
+      const fillColor = getHeatColor(counts[key]);
+const polygon = L.polygon(hull, {
+  color: '#333',
+  fillColor: fillColor,
+  fillOpacity: 0.4,
+  weight: 1
+}).bindPopup(`<b>UPF:</b> ${key}<br><b>SAP Count:</b> ${counts[key]}`);
+
+polygon.addTo(upfBoundaryLayer);
+upfPolygons[key] = polygon;
+
+    }
+  });
+}
+
+
+      if (document.getElementById('showSAPBoundaries').checked) {
+        const grouped = groupBy(sapData.filter(passesFilter), ['tac_5g', 'circle']);
+        Object.entries(grouped).forEach(([key, points]) => {
+          const coords = points.map(p => [p.latitude, p.longitude]);
+          const color = getColorForTAC(key.split('__')[0]);
+          if (coords.length >= 3) {
+            const hull = convexHull(coords);
+            L.polygon(hull, {
+              color: color,
+              fillColor: color,
+              fillOpacity: 0.1,
+              weight: 1
+            }).addTo(sapBoundaryLayer);
+          }
+        });
+      }
+
+      if (document.getElementById('showStateBoundaries').checked) {
+        stateGeo.forEach(feature => {
+          L.geoJSON(feature, {
+            style: {
+              color: '#ff0000',
+              weight: 1,
+              fillOpacity: 0
+            }
+          }).addTo(stateBoundaryLayer);
+        });
+      }
+    }
+  </script>
+<style>
+  #toggleButton {
+    position: absolute;
+    top: 310px;
+    left: 281px;
+    z-index: 1100;
+    background-color: transparent;
+    backdrop-filter: blur(10px);
+    color: black;
+    padding: 4px 10px;
+    border-radius:0 10px 10px 0;
+    cursor: pointer;
+    font-size: 20px;
+    transition: left 0.3s ease;
+    border: 1px solid transparent;
+    box-shadow: inset 0 1px 3px rgba(0,0,0,0.1);
+  }
+
+  #toggleButton:hover {
+    backdrop-filter: blur(6px);
+    background-color: #DAF7A6;
+    color: black;
+  }
+
+  #masterContainer.collapsed {
+    transform: translateX(-270px);
+    transition: transform 0.3s ease;
+  }
+
+  #toggleButton.collapsed {
+    left: 10px;
+  }
+</style>
+
+<button id="toggleButton">&lt;</button>
+
+<script>
+  const toggleBtn = document.getElementById('toggleButton');
+  const masterContainer = document.getElementById('masterContainer');
+
+  toggleBtn.onclick = () => {
+    const collapsed = masterContainer.classList.toggle('collapsed');
+    toggleBtn.classList.toggle('collapsed');
+    toggleBtn.innerHTML = collapsed ? '&gt;' : '&lt;';
+  };
+</script>
+
+</body>
+</html>
