@@ -1,116 +1,157 @@
 <div align="center">
 
-# TAC & UPF Mapping
+# 🗺️ TAC & UPF Mapping
 
-**A telecom network-mapping and fault-analysis prototype using geospatial visualization and Haversine distance calculations.**
+**A geospatial tool for 5G networks. It maps every cell site (SAP) and user-plane function (UPF) across India and flags sites wired to the wrong UPF.**
 
-![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
-![Flask](https://img.shields.io/badge/Flask-000000?logo=flask&logoColor=white)
-![MySQL](https://img.shields.io/badge/MySQL-4479A1?logo=mysql&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=flat-square&logo=python&logoColor=white)
+![Flask](https://img.shields.io/badge/Flask-000000?style=flat-square&logo=flask&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-4479A1?style=flat-square&logo=mysql&logoColor=white)
+![Leaflet](https://img.shields.io/badge/Leaflet-1.9-199900?style=flat-square&logo=leaflet&logoColor=white)
+![OpenStreetMap](https://img.shields.io/badge/OpenStreetMap-7EBC6F?style=flat-square&logo=openstreetmap&logoColor=white)
 
-[Setup](#getting-started) · [Architecture](#project-structure) · [Limitations](#limitations-and-responsible-use)
+[What it detects](#-what-it-detects) · [Quick start](#-quick-start) · [Database schema](#%EF%B8%8F-database-schema) · [API](#-api)
 
 </div>
 
-## Overview
+---
 
-TAC & UPF Mapping is a Flask-based prototype for visualising telecom site and UPF locations, comparing assigned UPFs with nearby alternatives, and highlighting records that match the implemented fault-detection rules. It uses the Haversine formula to estimate straight-line geographic distance between latitude/longitude coordinates.
+## 💡 The problem
 
-## Main capabilities
+In a 5G core, each cell site (**SAP**) sends its user traffic through a **UPF**. If a site in one state is assigned to a UPF in another state, or to one far away when a closer one exists in the same state, latency and backhaul costs go up. With thousands of sites, finding these misassignments by hand isn't realistic. This tool computes them and puts them on a map.
 
-- Displays the mapping interface and state-boundary data in a browser.
-- Retrieves SAP/site and UPF coordinate records from MySQL databases configured by the operator.
-- Compares the currently assigned UPF with the nearest candidate UPF.
-- Applies the project's circle and nearest-UPF checks to identify potential faulty assignments.
-- Presents faulty SAP details and distance differences through API endpoints.
+## 🔍 What it detects
 
-## Technology stack
+For every SAP, the app uses the **Haversine formula** to find the nearest UPF and compares it with the UPF the site is actually assigned to:
 
-- Python and Flask
-- MySQL / MariaDB via `mysql-connector-python`
-- HTML, CSS and JavaScript
-- State boundary GeoJSON data
-- Haversine great-circle distance calculation
+| Fault | Rule |
+|---|---|
+| 🔴 **UPF outside state boundary** | The assigned UPF is in a different circle (state) from the SAP |
+| 🟠 **Better UPF available in same state** | A closer UPF exists in the SAP's own circle |
 
-## Project structure
+Each flagged site records its current distance, suggested distance and **distance saved (km)**.
+
+## ✨ Features
+
+- 🗺️ **Interactive map of India** (Leaflet + OpenStreetMap), limited to India's bounds
+- 🧩 **Toggle layers:** UPFs, SAPs, SAP boundaries, UPF boundaries, state boundaries, faulty sites
+- 🔎 **Filters** by SAP ID (searchable), circle, UPF name, TAC (5G) and facility ID
+- 🎚️ **Distance-saved slider** to show only "better UPF" faults that would save at least *X* km
+- 📥 **Download faulty data as CSV**
+- 📏 Haversine great-circle distance (Earth radius 6,371 km)
+
+## 🚀 Quick start
+
+**Prerequisites:** Python 3.10+, MySQL 8+ (or MariaDB) and Git.
+
+```bash
+git clone https://github.com/vijayadi090405/tac-upf-mapping.git
+cd tac-upf-mapping
+
+python -m venv .venv
+# Windows:      .venv\Scripts\activate
+# macOS/Linux:  source .venv/bin/activate
+
+pip install -r requirements.txt
+cp .env.example .env           # Windows PowerShell: Copy-Item .env.example .env
+```
+
+Fill in `.env`:
+
+```env
+DB_HOST=localhost
+DB_USER=your_mysql_username
+DB_PASSWORD=your_mysql_password
+RUN_FAULT_DETECTION=1          # 1 = recompute faulty SAPs at startup
+```
+
+Create the databases (next section), load your data, then:
+
+```bash
+python app.py                  # → http://127.0.0.1:5000
+```
+
+> [!TIP]
+> The map and state boundaries load **without a database**, so you can explore the UI first and connect MySQL later.
+
+## 🗄️ Database schema
+
+The app uses two MySQL databases. The real telecom data isn't included in this repo, so this schema lets you load your own or synthetic data:
+
+```sql
+CREATE DATABASE geo_db;
+USE geo_db;
+
+CREATE TABLE upf (
+  upf_name   VARCHAR(64) PRIMARY KEY,
+  latitude   DOUBLE NOT NULL,
+  longitude  DOUBLE NOT NULL,
+  circle     VARCHAR(64) NOT NULL          -- state / telecom circle
+);
+
+CREATE TABLE sap (
+  sap_id     VARCHAR(64) PRIMARY KEY,
+  latitude   DOUBLE NOT NULL,
+  longitude  DOUBLE NOT NULL,
+  upf_name   VARCHAR(64) NOT NULL,         -- currently assigned UPF
+  circle     VARCHAR(64) NOT NULL,
+  tac_5g     VARCHAR(32),
+  fac_id     VARCHAR(64)
+);
+
+CREATE DATABASE sap_fault;
+USE sap_fault;
+
+CREATE TABLE faulty_saps (
+  sap_id                  VARCHAR(64),
+  sap_lat                 DOUBLE,
+  sap_lng                 DOUBLE,
+  current_upf             VARCHAR(64),
+  suggested_upf           VARCHAR(64),
+  reason                  VARCHAR(64),
+  circle                  VARCHAR(64),
+  tac_5g                  VARCHAR(32),
+  current_upf_distance    DOUBLE,
+  suggested_upf_distance  DOUBLE,
+  difference_distance     DOUBLE
+);
+```
+
+`faulty_saps` is filled automatically when `RUN_FAULT_DETECTION=1`. Rows with latitude/longitude `0` are ignored.
+
+## 🛰️ API
+
+| Route | Returns |
+|---|---|
+| `GET /` | Map UI |
+| `GET /data` | All SAPs and UPFs with coordinates |
+| `GET /state-data` | India state boundaries (GeoJSON) |
+| `GET /get_faulty_saps` | Flagged sites with reasons and distances |
+| `GET /faulty_diff_range` | Min/max distance saved (drives the slider) |
+
+## ⚙️ How it works
+
+```mermaid
+flowchart LR
+    G[(geo_db<br/>sap · upf)] --> D[Fault detection<br/>Haversine nearest-UPF]
+    D --> F[(sap_fault<br/>faulty_saps)]
+    G --> API[Flask API]
+    F --> API
+    API --> M[Leaflet map<br/>layers · filters · CSV]
+```
+
+## 📁 Project structure
 
 ```text
 tac-upf-mapping/
-├── app.py
-├── templates/
-│   └── index.html
-├── static/
-│   ├── logo.png
-│   └── state_boundaries.json
-├── .env.example
+├── app.py                     # Flask API + fault detection
+├── templates/index.html       # Leaflet map UI
+├── static/state_boundaries.json
 ├── requirements.txt
-├── .gitignore
-└── README.md
+└── .env.example
 ```
 
-## Getting started
+## ⚠️ Notes
 
-### Prerequisites
-
-- Python 3.10+
-- MySQL 8+ or compatible MariaDB
-- Git
-
-### 1. Install dependencies
-
-```bash
-python -m venv .venv
-```
-
-Windows PowerShell:
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-macOS/Linux:
-
-```bash
-source .venv/bin/activate
-```
-
-Install packages:
-
-```bash
-pip install -r requirements.txt
-```
-
-### 2. Configure your own database
-
-Copy `.env.example` to `.env` and provide credentials for MySQL databases named `geo_db` and `sap_fault`. The database schemas and records are intentionally **not included** in this public-ready folder. Create or obtain the required schemas and populate them only with data you are authorised to use.
-
-The application reads `DB_HOST`, `DB_USER` and `DB_PASSWORD` from `.env`. Never commit `.env` or operational network data.
-
-Set `RUN_FAULT_DETECTION=1` only when both databases are configured and contain the expected tables/columns. Leave it at `0` to start the web interface without running the detection routine at startup.
-
-### 3. Run the application
-
-```bash
-python app.py
-```
-
-Open `http://127.0.0.1:5000`. The map page can load independently; the data endpoints require the configured MySQL databases.
-
-## Distance calculation
-
-The Haversine formula estimates great-circle distance between two latitude/longitude coordinates. This is aerial distance, not road distance, fibre-route length, latency, or a complete network-routing metric.
-
-## Demo and data policy
-
-- **Walkthrough:** `<!-- Add video URL -->`
-- **Screenshots:** add privacy-safe screenshots under `assets/screenshots/` if desired.
-
-The SQL dumps, telecom records, and spreadsheet datasets from the working archive have been excluded. Do not publish real SAP identifiers, network topology, operational coordinates, fault locations, or customer data. Use synthetic/anonymised examples only, and confirm permission before disclosing schemas or operational rules.
-
-## Limitations and responsible use
-
-- Nearest-UPF comparison uses geographic distance and the implemented circle rules; it does not establish the best engineering assignment by itself.
-- Coordinate quality and missing/invalid values affect results.
-- Public map tiles require internet access and are subject to the tile provider's usage policy.
-- Production deployment requires authentication, role-based access, input validation, query optimisation, audit logging, and appropriate data controls.
-- Performance claims should be backed by reproducible benchmarks.
+- Distances are **straight-line (aerial)**, not fibre-route length or latency.
+- Never publish real site IDs, coordinates or network topology. Use synthetic data for demos.
